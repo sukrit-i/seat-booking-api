@@ -1,9 +1,9 @@
 package com.seatbooking.repository;
 
-import com.seatbooking.domain.SeatStatus;
 import com.seatbooking.domain.ShowSeat;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
@@ -15,7 +15,7 @@ public interface ShowSeatRepository extends JpaRepository<ShowSeat, Long> {
 
     Optional<ShowSeat> findByIdAndShowId(Long seatId, Long showId);
 
-    @Modifying
-    @Query("UPDATE ShowSeat s SET s.status = :status WHERE s.id = :seatId")
-    int markBookedWithoutVersionCheck(Long seatId, SeatStatus status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ShowSeat s WHERE s.id = :seatId AND s.showId = :showId")
+    Optional<ShowSeat> findByIdAndShowIdForUpdate(Long seatId, Long showId);
 }

@@ -25,7 +25,7 @@ public class BookingController {
 
     @PostMapping
     public ResponseEntity<BookingResponse> createBooking(@Valid @RequestBody CreateBookingRequest request) {
-        BookingResponse response = bookingService.bookWithoutLock(request, UUID.randomUUID().toString());
+        BookingResponse response = bookingService.bookWithPessimisticLock(request, UUID.randomUUID().toString());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 }

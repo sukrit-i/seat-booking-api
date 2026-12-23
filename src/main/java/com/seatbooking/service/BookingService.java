@@ -5,12 +5,12 @@ import com.seatbooking.domain.SeatStatus;
 import com.seatbooking.domain.ShowSeat;
 import com.seatbooking.dto.BookingResponse;
 import com.seatbooking.dto.CreateBookingRequest;
+import com.seatbooking.exception.ResourceNotFoundException;
+import com.seatbooking.exception.SeatAlreadyBookedException;
 import com.seatbooking.repository.BookingRepository;
 import com.seatbooking.repository.ShowSeatRepository;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 
@@ -26,12 +26,24 @@ public class BookingService {
     }
 
     @Transactional
-    public BookingResponse bookWithoutLock(CreateBookingRequest req, String idempotencyKey) {
-        ShowSeat seat = showSeatRepository.findByIdAndShowId(req.seatId(), req.showId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Seat not found"));
+    public BookingResponse bookWithPessimisticLock(CreateBookingRequest req, String idempotencyKey) {
+        ShowSeat seat = showSeatRepository.findByIdAndShowIdForUpdate(req.seatId(), req.showId())
+                .orElseThrow(() -> new ResourceNotFoundException("Seat not found"));
 
         if (seat.getStatus() != SeatStatus.AVAILABLE) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Seat already booked");
+            throw new SeatAlreadyBookedException("Seat already booked");
+        }
+
+        return bookSeat(seat, req, idempotencyKey);
+    }
+
+    @Transactional
+    public BookingResponse bookWithOptimisticLock(CreateBookingRequest req, String idempotencyKey) {
+        ShowSeat seat = showSeatRepository.findByIdAndShowId(req.seatId(), req.showId())
+                .orElseThrow(() -> new ResourceNotFoundException("Seat not found"));
+
+        if (seat.getStatus() != SeatStatus.AVAILABLE) {
+            throw new SeatAlreadyBookedException("Seat already booked");
         }
 
         try {
@@ -40,9 +52,14 @@ public class BookingService {
             Thread.currentThread().interrupt();
         }
 
-        showSeatRepository.markBookedWithoutVersionCheck(seat.getId(), SeatStatus.BOOKED);
+        return bookSeat(seat, req, idempotencyKey);
+    }
 
-        Booking booking = bookingRepository.save(new Booking(
+    private BookingResponse bookSeat(ShowSeat seat, CreateBookingRequest req, String idempotencyKey) {
+        seat.setStatus(SeatStatus.BOOKED);
+        showSeatRepository.saveAndFlush(seat);
+
+        Booking booking = bookingRepository.saveAndFlush(new Booking(
                 req.showId(),
                 req.seatId(),
                 req.userId(),

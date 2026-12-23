@@ -58,6 +58,10 @@ public class ShowSeat {
         return status;
     }
 
+    public void setStatus(SeatStatus status) {
+        this.status = status;
+    }
+
     public Long getVersion() {
         return version;
     }
