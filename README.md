@@ -1,74 +1,116 @@
-# seat-booking-api
+# Seat Booking API
 
-A small Spring Boot API for listing show seats and booking one seat at a time. The project is intentionally PostgreSQL-only so the booking race, locking, and idempotency flow stay easy to explain in an interview.
+This project is a small backend service for browsing seats at a show and booking one seat at a time.
 
-## Tech stack
+It is built to keep bookings accurate. If two people try to book the same seat at the same moment, only one booking should succeed. If a customer accidentally clicks **Book** twice, the second click should return the same booking instead of creating a duplicate.
 
-- Java 21
-- Spring Boot 4.2.1
-- PostgreSQL 18
-- Flyway
-- JUnit 5
+## What you can do
 
-## API
-
-| Method | Path | Notes |
+| Action | Request | What it does |
 | --- | --- | --- |
-| `GET` | `/api/v1/shows/{showId}/seats` | Lists seats for a show, ordered by `seatCode`. |
-| `POST` | `/api/v1/bookings` | Books a seat. Requires `Idempotency-Key`. Returns `201` for a new booking and `200` for a replay. |
-| `GET` | `/api/v1/bookings/{bookingId}` | Returns one booking, or `404` if it does not exist. |
+| See available seats | `GET /api/v1/shows/{showId}/seats` | Returns every seat for a show, in seat-code order. |
+| Book a seat | `POST /api/v1/bookings` | Books one seat. Send an `Idempotency-Key` header so a repeated click is safe. |
+| Look up a booking | `GET /api/v1/bookings/{bookingId}` | Returns that booking, or a “not found” error if the id does not exist. |
 
-## Quick start (Windows PowerShell)
+A successful first booking returns **201 Created**. If the same request is sent again with the same `Idempotency-Key`, the API returns **200 OK** and the original booking.
 
-PostgreSQL runs in Docker on `localhost:5434`. The API listens on port `8081`.
+## Built with
+
+- **Java 21** — the programming language
+- **Spring Boot 4.2.1** — the web framework that serves the API
+- **PostgreSQL 18** — the database that stores shows, seats, and bookings
+- **Flyway** — applies database changes in a controlled order
+- **JUnit 5** — runs the automated tests
+
+## Run it on Windows
+
+You need Docker, Java 21, and PowerShell.
+
+1. Start the database:
 
 ```powershell
 docker compose up -d
+```
+
+2. Run the tests:
+
+```powershell
 .\mvnw.cmd test
+```
+
+3. Start the API:
+
+```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-List seats:
+The database listens on `localhost:5434`. The API listens on `http://localhost:8081`.
+
+### Try the API
+
+See the seats for show `1`:
 
 ```powershell
 Invoke-RestMethod -Uri http://localhost:8081/api/v1/shows/1/seats
 ```
 
-Book a seat, then replay the same double-click with the same `Idempotency-Key`:
+Book seat `6` for show `1`. The `Idempotency-Key` is a unique label for this booking attempt:
 
 ```powershell
 $headers = @{ "Idempotency-Key" = "demo-key-1" }
-$body = @{ showId = 1; seatId = 6; userId = "interview-user" } | ConvertTo-Json
+$body = @{ showId = 1; seatId = 6; userId = "demo-user" } | ConvertTo-Json
 
-Invoke-RestMethod -Method Post -Uri http://localhost:8081/api/v1/bookings -Headers $headers -ContentType "application/json" -Body $body
 Invoke-RestMethod -Method Post -Uri http://localhost:8081/api/v1/bookings -Headers $headers -ContentType "application/json" -Body $body
 ```
 
-The second call returns the same booking instead of creating another row.
+Send the exact same request again. You should get the same booking back, not a second one:
 
-Look up the booking:
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8081/api/v1/bookings -Headers $headers -ContentType "application/json" -Body $body
+```
+
+Look up a booking by id. Replace `1` with the `bookingId` from the booking response:
 
 ```powershell
 Invoke-RestMethod -Uri http://localhost:8081/api/v1/bookings/1
 ```
 
-## How Double-Booking Was Fixed
+## How double-booking was prevented
 
-These are the measured 10-thread results from `BookingConcurrencyTest` against the same `(showId=1, seatId=1)` seat:
+A double-booking happens when two requests both see a seat as free and both save a booking for it.
 
-| Approach | Result |
+To check this, a test sent **10 booking requests at the same time** for the same seat (`show 1`, `seat 1`).
+
+| Approach | What happened |
 | --- | --- |
-| Naive / No Lock (pre-V3) | `succeeded=10`, `failed=0`, `bookingCount=10` |
-| Pessimistic (`SELECT ... FOR UPDATE`) | `succeeded=1`, `failed=9` (`SeatAlreadyBookedException`), `bookingCount=1` |
-| Optimistic (`@Version`) | `succeeded=1`, `failed=9` (`ObjectOptimisticLockingFailureException`), `bookingCount=1` |
-| DB safety net | `UNIQUE (show_id, seat_id)` (`uq_bookings_show_seat`) |
+| No protection | All 10 requests succeeded. The database stored **10 bookings** for one seat. |
+| Database lock | The first request locked the seat row. The other 9 waited, then saw the seat was taken. **1 booking** was stored. |
+| Version check | Each seat has a version number. The first update succeeded. The other 9 failed because the version had already changed. **1 booking** was stored. |
+| Database rule | The database also refuses a second booking for the same show and seat: `UNIQUE (show_id, seat_id)`. |
 
-`POST /api/v1/bookings` uses the pessimistic path. The optimistic method is kept so the `@Version` conflict is easy to demonstrate in tests.
+The live booking API uses the database lock. The version-check path is kept so the tests can show both safe approaches.
 
-## Design Notes & Future Improvements
+The measured test output was:
 
-Idempotency lookup runs outside the inner booking transaction. The first request stores the key with the booking. A later retry finds that row and returns it. Concurrent retries can still race past the first lookup, so a unique `idempotency_key` conflict is handled after the inner transaction rolls back, then the existing booking is reloaded.
+- No protection: `succeeded=10`, `failed=0`, `bookingCount=10`
+- Database lock: `succeeded=1`, `failed=9` (`SeatAlreadyBookedException`), `bookingCount=1`
+- Version check: `succeeded=1`, `failed=9` (`ObjectOptimisticLockingFailureException`), `bookingCount=1`
 
-The inner booking work uses `TransactionTemplate` instead of calling `this.bookWithPessimisticLock(...)` from a non-transactional method. A same-class call would skip Spring's `@Transactional` proxy.
+## Why repeated clicks are safe
 
-Possible next steps: 5-minute Redis TTL holds with `SET NX EX`, rate limiting, and GitHub Actions CI.
+Each booking stores the `Idempotency-Key` that created it.
+
+1. The API first looks up that key.
+2. If the key already exists and the request is the same, it returns the original booking.
+3. If the key exists but the show, seat, or user is different, it returns a conflict error.
+4. If the key is new, it books the seat and saves the key with the booking.
+
+The lookup happens *before* the booking transaction starts. That way a retry can return the saved booking without trying to book the seat again.
+
+If two identical retries arrive together, both may miss the first lookup. One booking still wins. The other request then finds the saved key and returns that same booking.
+
+## Possible next steps
+
+- Hold a seat for a few minutes before payment, for example with a short-lived Redis lock
+- Limit how many booking requests one client can send
+- Run the tests automatically on GitHub Actions
