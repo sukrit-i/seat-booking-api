@@ -38,6 +38,15 @@ public class Booking {
     protected Booking() {
     }
 
+    public Booking(Long showId, Long seatId, String userId, String idempotencyKey, int amountCents, Instant createdAt) {
+        this.showId = showId;
+        this.seatId = seatId;
+        this.userId = userId;
+        this.idempotencyKey = idempotencyKey;
+        this.amountCents = amountCents;
+        this.createdAt = createdAt;
+    }
+
     public Long getId() {
         return id;
     }
