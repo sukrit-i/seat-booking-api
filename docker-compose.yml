@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: seatbook-postgres
+    restart: unless-stopped
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: seatbook
+      POSTGRES_USER: seatbook
+      POSTGRES_PASSWORD: seatbook
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seatbook -d seatbook"]
+
+volumes:
+  pgdata:

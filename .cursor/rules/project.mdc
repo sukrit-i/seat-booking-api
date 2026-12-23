@@ -1,0 +1,11 @@
+---
+alwaysApply: true
+---
+
+# seat-booking-api
+
+- Project: `seat-booking-api` (Spring Boot 4.2.1, Maven Wrapper, PostgreSQL 18 on localhost:5434).
+- Use Spring Boot 4 modular starters (never legacy `spring-boot-starter-web`).
+- Flyway owns the database schema (`ddl-auto: validate`, `open-in-view: false`).
+- Use constructor injection, Java records for DTOs, and simple, readable code that is easy to explain in a Java interview.
+- Only create the exact files requested in the current prompt; do not scaffold future phases.
